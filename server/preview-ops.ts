@@ -80,7 +80,7 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 		for (const href of saved.fonts) {
 			const previous = existing.get(href);
 			if (previous) { existing.delete(href); links.push(previous); continue; }
-			const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href });
+			const link = Object.assign(document.createElement("link"), { rel: "stylesheet", crossOrigin: "anonymous", href });
 			link.setAttribute(FONT, "");
 			document.head.append(link);
 			links.push(link);
@@ -104,6 +104,16 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 			link.addEventListener("load", success, { once: true });
 			link.addEventListener("error", failure, { once: true });
 		});
+
+	const fontRequests = (rules: CSSRuleList): string[] => [...rules].flatMap((rule): string[] => {
+		if (rule instanceof CSSFontFaceRule) {
+			const { style } = rule;
+			return [`${style.fontStyle || "normal"} ${(style.fontWeight || "normal").split(" ")[0]} 16px ${style.fontFamily}`];
+		}
+		if (rule instanceof CSSImportRule) return rule.styleSheet ? fontRequests(rule.styleSheet.cssRules) : [];
+		if (rule instanceof CSSGroupingRule) return fontRequests(rule.cssRules);
+		return [];
+	});
 
 	const run = async (op: { name: string; [key: string]: unknown }): Promise<unknown> => {
 		switch (op.name) {
@@ -132,7 +142,7 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 				const links = renderFonts().filter((link) => (op.urls as string[]).includes(link.href));
 				try {
 					await Promise.all(links.map(loaded));
-					const faces = new Set([...document.fonts].map((face) => `${face.style} ${face.weight.split(" ")[0]} 16px ${face.family}`));
+					const faces = new Set(links.flatMap((link) => fontRequests(link.sheet!.cssRules)));
 					const text = [...new Set(document.body.innerText)].join("");
 					await Promise.all([...faces].map((face) => document.fonts.load(face, text)));
 				} catch (error) {

@@ -21,7 +21,7 @@ input { padding: 6px; }
 
 export async function servePage(html = PAGE) {
 	const server = createServer((req, res) => {
-		if (req.url === "/fonts.css") { res.writeHead(200, { "content-type": "text/css" }); res.end(""); return; }
+		if (req.url === "/fonts.css") { res.writeHead(200, { "content-type": "text/css", "access-control-allow-origin": "*" }); res.end(""); return; }
 		res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 		res.end(html);
 	});
