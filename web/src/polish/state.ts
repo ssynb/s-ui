@@ -23,7 +23,7 @@ export const EMPTY_DRAFT: PolishDraft = { fonts: {}, components: {}, motions: []
 export const motionKey = (t: Pick<MotionTrial, "effect" | "kind">) => `${t.effect}-${t.kind}`;
 
 /** 字体改动对应的设计变量与字体样式表（保存时写进变量文件）。 */
-export function tokenDraft(d: PolishDraft): TokenDraft {
+export function tokenDraft(d: PolishDraft, saved: TokenValues = {}): TokenDraft {
 	const tokens: TokenValues = {};
 	const imports = new Set<string>();
 	for (const [role, id] of Object.entries(d.fonts) as [FontRole, string][]) {
@@ -33,6 +33,7 @@ export function tokenDraft(d: PolishDraft): TokenDraft {
 		tokens[FONT_ROLES[role]] = font.family;
 		for (const url of font.urls) imports.add(url);
 	}
+	if (tokens["--sui-font-sans"] && saved["--sui-font-sans"]) tokens["--sui-font-page"] = saved["--sui-font-page"] ?? saved["--sui-font-sans"];
 	return { tokens, fontImports: [...imports] };
 }
 
@@ -56,9 +57,9 @@ export function afterSave(current: PolishDraft, sent: PolishDraft): PolishDraft 
 }
 
 /** 页面上应有的临时样式层（id → CSS）。组件与动效需要识别结果才知道选择器。 */
-export function desiredLayers(d: PolishDraft, inspection?: PageInspection) {
+export function desiredLayers(d: PolishDraft, inspection?: PageInspection, saved?: TokenValues) {
 	const layers = new Map<string, string>();
-	const tokens = tokenLayer(tokenDraft(d).tokens);
+	const tokens = tokenLayer(tokenDraft(d, saved).tokens);
 	if (tokens) layers.set("polish-tokens", tokens);
 	const found = (kind: ComponentKind) => inspection?.components.find((c) => c.kind === kind);
 	for (const [kind, trial] of Object.entries(d.components) as [ComponentKind, ComponentTrial][]) {

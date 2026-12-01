@@ -22,7 +22,10 @@ export type FoundComponent = {
 	styles: Record<string, string>;
 };
 
+export type FontObservation = { count: number; available: boolean; families: string[]; sample: string; loadedFamilies: string[] };
+
 export type PageInspection = {
+	typography?: Record<"heading" | "body" | "ui", FontObservation>;
 	/** 识别时预览页面的地址。 */
 	url: string;
 	/** 按数量从多到少。 */

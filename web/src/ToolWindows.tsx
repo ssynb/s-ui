@@ -2,6 +2,7 @@ import { MessageSquare } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Locale, T } from "./i18n.ts";
 import type { PanelDefinition, PanelProps } from "./panels.ts";
+import { ToolWindowVisible } from "./tool-window-visibility.ts";
 import { polishPanel } from "./polish/index.ts";
 import { referencesPanel } from "./references/index.ts";
 
@@ -68,7 +69,7 @@ export function ToolWindows({ t, locale, active, onActivate, chat, chatActions, 
 							hidden={w.id !== active}
 							className="flex min-h-0 flex-1 flex-col overflow-y-auto"
 						>
-							{w.render()}
+							<ToolWindowVisible value={w.id === active}>{w.render()}</ToolWindowVisible>
 						</div>
 					))}
 			</div>

@@ -63,7 +63,7 @@ export type PreviewControl = {
 	/** 加载网页字体样式表（如 Google Fonts 的 css2 地址），之后样式层里即可使用这些字体。 */
 	loadFonts: (stylesheetUrls: string[]) => Promise<void>;
 	/** 识别页面里实际存在的组件、字体与颜色。 */
-	inspect: () => Promise<PageInspection>;
+	inspect: (savedFonts?: TokenValues) => Promise<PageInspection>;
 	/** 读页面上当前生效的设计变量（含临时样式层的覆盖），未定义的变量不出现。 */
 	readTokens: () => Promise<TokenValues>;
 };

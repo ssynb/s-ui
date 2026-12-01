@@ -1,11 +1,17 @@
-import { useEffect, useState } from "react";
-import type { Locale, PageInspection, TokenValues } from "../panels.ts";
+import { useContext, useEffect, useState } from "react";
+import type { Locale, PageInspection, TokenValues, PreviewControl } from "../panels.ts";
+import { ToolWindowVisible } from "../tool-window-visibility.ts";
 import { FONTS, FONT_ROLES, type FontRole } from "./fonts.ts";
 import { Tile, TextButton } from "./parts.tsx";
 import type { PolishDraft } from "./state.ts";
+import { FONT_SELECTORS } from "../../../server/design-tokens.ts";
+import { fontFeedback } from "./font-feedback.ts";
+import type { usePreviewSync } from "./hooks.ts";
 import { STRINGS } from "./strings.ts";
 
 type Props = {
+	preview: PreviewControl;
+	sync: ReturnType<typeof usePreviewSync>;
 	locale: Locale;
 	draft: PolishDraft;
 	setDraft: (update: (d: PolishDraft) => PolishDraft) => void;
@@ -15,23 +21,25 @@ type Props = {
 	inspection?: PageInspection;
 };
 
-export function FontSection({ locale, draft, setDraft, saved, disabled, note, inspection }: Props) {
+export function FontSection({ locale, draft, setDraft, saved, disabled, note, preview, sync }: Props) {
 	const s = STRINGS[locale];
+	const visible = useContext(ToolWindowVisible);
+	const [scopeError, setScopeError] = useState<string>();
 	const [role, setRole] = useState<FontRole>("heading");
 	const body = FONTS.find((f) => f.id === draft.fonts.body)?.family ?? saved[FONT_ROLES.body];
 	const chosen = FONTS.find((f) => f.id === draft.fonts[role]);
 	const followsBody = role === "ui" && (draft.fonts.ui === "body" || (!draft.fonts.ui && (!saved[FONT_ROLES.ui] || saved[FONT_ROLES.ui] === "var(--sui-font-sans)")));
 	const family = followsBody ? body : (chosen?.family ?? saved[FONT_ROLES[role]]);
-	const selected = FONTS.find((f) => f.family === family);
-	const sample = inspection?.components.find((c) => c.kind === (role === "heading" ? "heading" : role === "ui" ? "button" : "list"))?.text || inspection?.components.find((c) => c.text)?.text;
+	const sample = sync.inspection?.typography?.[role].sample;
 	useEffect(() => {
-		const links = (selected?.urls ?? []).map((url) => {
-			const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: url });
-			document.head.append(link);
-			return link;
-		});
-		return () => links.forEach((link) => link.remove());
-	}, [selected]);
+		if (!preview.ready || !visible) return;
+		setScopeError(undefined);
+		void preview.applyLayer("polish-font-scope", `${FONT_SELECTORS[role]} { outline: 1px dashed #3574f0; outline-offset: 2px; }`, preview.pageHref).catch((error: Error) => setScopeError(error.message));
+		return () => { void preview.clearLayer("polish-font-scope").catch((error: Error) => setScopeError(error.message)); };
+	}, [preview, role, sync.synced, visible]);
+	const observation = sync.inspection?.typography?.[role];
+	const feedback = fontFeedback(observation, family, sync.pending, sync.error, Boolean(FONTS.find((font) => font.family === family)?.urls.length));
+
 	const pick = (id?: string) =>
 		setDraft((d) => {
 			const fonts = { ...d.fonts };
@@ -49,7 +57,9 @@ export function FontSection({ locale, draft, setDraft, saved, disabled, note, in
 					</button>
 				))}
 			</div>
-			{role === "ui" && <p className="text-xs text-muted">{s.controlScope}</p>}
+			<p className="text-xs text-muted">{s.fontScope}</p>
+			<p role="status" className={`text-xs ${feedback === "failed" || feedback === "fallback" ? "text-danger" : "text-muted"}`}>{s.fontFeedback[feedback]}{observation?.count ? ` (${observation.count})` : ""}</p>
+			{scopeError && <p role="alert" className="text-xs text-danger">{s.previewFailed(scopeError)}</p>}
 			{note && <p className="text-xs text-muted">{note}</p>}
 			<fieldset disabled={disabled} className="space-y-3 disabled:opacity-50">
 				<div className="flex items-center gap-2">
@@ -59,7 +69,7 @@ export function FontSection({ locale, draft, setDraft, saved, disabled, note, in
 					</TextButton>
 				</div>
 				{sample ? (
-					<p className="break-words rounded bg-panel p-3 text-xl leading-relaxed" style={{ fontFamily: family }}>
+					<p className="break-words rounded bg-panel p-3 text-xl leading-relaxed">
 						{sample}
 					</p>
 				) : (

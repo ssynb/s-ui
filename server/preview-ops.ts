@@ -1,5 +1,6 @@
 // 预览页面里的“预览操作”处理（经预览代理注入，由工作台经 PREVIEW_OP_MESSAGE 调用）：
 // 临时样式层、网页字体、识别组件、读设计变量。installPreviewOps 必须自包含——它会被转成字符串注入页面。
+import type { TokenValues } from "./design-tokens.ts";
 import type { PageInspection } from "./page-inspect.ts";
 import type { StyleInspection } from "./modules/style-scope.ts";
 
@@ -10,18 +11,18 @@ export type PreviewOp =
 	| { name: "clearLayer"; id: string }
 	| { name: "clearAll" }
 	| { name: "loadFonts"; urls: string[] }
-	| { name: "inspect" }
+	| { name: "inspect"; savedFonts?: TokenValues }
 	| { name: "readTokens" };
 
 /** 工作台 → 预览：{ type, id, op }；预览 → 工作台：回复 { type, id, ok, result | error }，或通知 { type, event }。 */
 export type PreviewOpRequest = { type: string; id: number; op: PreviewOp };
 export type PreviewOpReply = { type: string; id: number; ok: true; result: unknown } | { type: string; id: number; ok: false; error: string };
 /** ready：桥接已就绪（页面每次加载一次）；leaving：页面即将卸载（刷新、跳转）。 */
-export type PreviewAnnouncement = { type: string; event: "ready" | "leaving"; href?: string };
+export type PreviewAnnouncement = { type: string; event: "ready" | "leaving" | "fontsChanged"; href?: string };
 
-type Config = { styleLayer: string; allowed: string[]; type: string; tokenNames: string[]; inspect: () => PageInspection };
+type Config = { fontSelectors?: Record<"heading" | "body" | "ui", string>; styleLayer: string; allowed: string[]; type: string; tokenNames: string[]; inspect: () => PageInspection };
 
-export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLayer }: Config) {
+export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLayer, fontSelectors }: Config) {
 	const STORE = "s-ui:preview-layers";
 	const LAYER = "data-sui-layer";
 	const FONT = "data-sui-font";
@@ -43,14 +44,15 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 		if (appOrigin) parent.postMessage({ type, event, href: event === "leaving" ? undefined : currentRoute }, appOrigin);
 		else parent.postMessage({ type, event }, "*");
 	};
+	const isEphemeral = (id: string) => id === "polish-font-scope" || isScoped(id);
 	const isScoped = (id: string) => id === styleLayer || id.startsWith(`${styleLayer}:`);
 	let stylePageId = crypto.randomUUID();
 	let pageUrl = location.href;
 	let active = true;
 	let saved = load();
 	// Page-local styles must not be restored, including unscoped entries in existing storage.
-	saved.layers = saved.layers.filter(([id]) => !isScoped(id));
-	const persist = () => sessionStorage.setItem(STORE, JSON.stringify({ ...saved, layers: saved.layers.filter(([id]) => !isScoped(id)) }));
+	saved.layers = saved.layers.filter(([id]) => !isEphemeral(id));
+	const persist = () => sessionStorage.setItem(STORE, JSON.stringify({ ...saved, layers: saved.layers.filter(([id]) => !isEphemeral(id)) }));
 	persist();
 
 	const layerElements = () => [...document.querySelectorAll<HTMLStyleElement>(`style[${LAYER}]`)];
@@ -115,6 +117,46 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 		return [];
 	});
 
+	const observeFonts = (): PageInspection["typography"] => {
+		if (!fontSelectors) return undefined;
+		const loadedFamilies = [...new Set([...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family))];
+		return Object.fromEntries(Object.entries(fontSelectors).map(([role, selector]) => {
+			const targets = [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden" && ([...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement));
+			const styles = targets.map((el) => getComputedStyle(el));
+			return [role, { count: targets.length, loadedFamilies, sample: (targets[0]?.innerText || (targets[0] as HTMLInputElement | undefined)?.value || "").slice(0, 80), families: [...new Set(styles.map((style) => style.fontFamily))], available: targets.every((el, i) => {
+				const style = styles[i]!;
+				return document.fonts.check(`${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, el.textContent || (el as HTMLInputElement).value || " ");
+			}) }];
+		})) as PageInspection["typography"];
+	};
+
+	const withoutTokenLayer = <T>(read: () => T): T => {
+		const sheet = document.querySelector<HTMLStyleElement>(`style[${LAYER}="polish-tokens"]`)?.sheet;
+		const disabled = sheet?.disabled;
+		if (sheet) sheet.disabled = true;
+		try { return read(); } finally { if (sheet) sheet.disabled = disabled!; }
+	};
+	const waitForSourceFonts = (values: TokenValues) => new Promise<void>((resolve, reject) => {
+		const normalize = (value: string) => value.replace(/["'\s]/g, "").toLowerCase();
+		const matches = () => withoutTokenLayer(() => {
+			const style = getComputedStyle(document.documentElement);
+			return Object.entries(values).filter(([name]) => name !== "--sui-font-page").every(([name, value]) => {
+				const expected = value === "var(--sui-font-sans)" ? style.getPropertyValue("--sui-font-sans") : value!;
+				return normalize(style.getPropertyValue(name)) === normalize(expected);
+			});
+		});
+		const finish = (error?: Error) => {
+			observer.disconnect(); clearTimeout(timer); document.removeEventListener("load", check, true);
+			error ? reject(error) : resolve();
+		};
+		const check = () => { if (matches()) finish(); };
+		const observer = new MutationObserver(check);
+		const timer = setTimeout(() => finish(new Error("Saved font styles have not reached the preview; refresh after the project finishes updating")), 12_000);
+		observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["href", "media", "disabled"] });
+		document.addEventListener("load", check, true);
+		check();
+	});
+
 	const run = async (op: { name: string; [key: string]: unknown }): Promise<unknown> => {
 		switch (op.name) {
 			case "ping":
@@ -151,8 +193,12 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 				}
 				return undefined;
 			}
-			case "inspect":
-				return { ...inspect(), stylePageId } satisfies StyleInspection;
+			case "inspect": {
+				if (op.savedFonts) await waitForSourceFonts(op.savedFonts as TokenValues);
+				await document.fonts.ready;
+				const read = () => ({ ...inspect(), typography: observeFonts(), stylePageId } satisfies StyleInspection);
+				return op.savedFonts ? withoutTokenLayer(read) : read();
+			}
 			case "readTokens": {
 				const style = getComputedStyle(document.documentElement);
 				return Object.fromEntries(tokenNames.map((name) => [name, style.getPropertyValue(name).trim()]).filter(([, value]) => value));
@@ -174,6 +220,24 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 		renderLayers();
 	};
 
+	let fontSignature = JSON.stringify(observeFonts());
+	let fontFrame = 0;
+	const fontsChanged = () => {
+		if (fontFrame || !fontSelectors) return;
+		fontFrame = requestAnimationFrame(() => {
+			fontFrame = 0;
+			if (!active) return;
+			const signature = JSON.stringify(observeFonts());
+			if (signature === fontSignature) return;
+			fontSignature = signature;
+			announce("fontsChanged");
+		});
+	};
+	new MutationObserver(fontsChanged).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style"] });
+	document.fonts.addEventListener("loadingdone", fontsChanged);
+	document.fonts.addEventListener("loadingerror", fontsChanged);
+	document.addEventListener("load", fontsChanged, true);
+
 	pruneLayers();
 	renderLayers();
 	renderFonts();
@@ -192,7 +256,7 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 	const leave = () => {
 		active = false;
 		stylePageId = crypto.randomUUID();
-		saved.layers = saved.layers.filter(([id]) => !isScoped(id));
+		saved.layers = saved.layers.filter(([id]) => !isEphemeral(id));
 		persist();
 		renderLayers();
 		announce("leaving");

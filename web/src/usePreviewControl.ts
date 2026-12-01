@@ -14,6 +14,7 @@ type Pending = { resolve: (result: unknown) => void; reject: (error: Error) => v
  * 工作区刚打开时先清掉上一次留下的样式层，面板从干净的预览开始。
  */
 export function usePreviewControl(frame: RefObject<HTMLIFrameElement | null>, previewUrl?: string): PreviewControl {
+	const [generation, setGeneration] = useState(0);
 	const [ready, setReady] = useState(false);
 	const [pageHref, setPageHref] = useState<string>();
 	const readyRef = useRef(false);
@@ -47,6 +48,7 @@ export function usePreviewControl(frame: RefObject<HTMLIFrameElement | null>, pr
 		if (!previewUrl) return;
 		const origin = new URL(previewUrl).origin;
 		const becameReady = (href: unknown) => {
+			setGeneration((n) => n + 1);
 			if (typeof href === "string") setPageHref(href.split("#", 1)[0]);
 			if (!cleared.current) {
 				cleared.current = true;
@@ -57,6 +59,7 @@ export function usePreviewControl(frame: RefObject<HTMLIFrameElement | null>, pr
 			if (e.origin !== origin || e.source !== frame.current?.contentWindow || e.data?.type !== PREVIEW_OP_MESSAGE) return;
 			const data = e.data as PreviewAnnouncement | PreviewOpReply;
 			if ("event" in data) {
+				if (data.event === "fontsChanged") { setGeneration((n) => n + 1); return; }
 				previewPageChanged(previewUrl);
 				if (data.event === "ready") {
 					if (data.href) becameReady(data.href);
@@ -85,8 +88,8 @@ export function usePreviewControl(frame: RefObject<HTMLIFrameElement | null>, pr
 			clearLayer: (id) => op<void>({ name: "clearLayer", id }),
 			clearAll: () => op<void>({ name: "clearAll" }),
 			loadFonts: (urls) => op<void>({ name: "loadFonts", urls }),
-			inspect: () => op<PageInspection>({ name: "inspect" }),
+			inspect: (savedFonts) => op<PageInspection>({ name: "inspect", savedFonts }),
 			readTokens: () => op<TokenValues>({ name: "readTokens" }),
 		};
-	}, [ready, pageHref, previewUrl]);
+	}, [ready, pageHref, previewUrl, generation]);
 }

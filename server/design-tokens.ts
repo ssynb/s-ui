@@ -8,6 +8,7 @@ export type TokenGroup = "font" | "color" | "shape" | "density";
 
 /** 全部设计变量：名字、分组和含义（含义也写进给 AI 的整理要求）。 */
 export const DESIGN_TOKENS = [
+	{ name: "--sui-font-page", group: "font", meaning: "optional original inherited page font; captured on the first explicit body text change to preserve other text roles" },
 	{ name: "--sui-font-sans", group: "font", meaning: "body text font stack" },
 	{ name: "--sui-font-ui", group: "font", meaning: "optional control font stack; defaults to body; only added on explicit control font selection" },
 	{ name: "--sui-font-heading", group: "font", meaning: "heading font stack" },
@@ -35,10 +36,28 @@ export type TokenValues = Partial<Record<TokenName, string>>;
 /** 用户明确换字体时才启用同一套预览和保存规则；旧项目可能定义了变量但没用到。 */
 export const CONTROL_SELECTOR = ':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], nav a, [role="navigation"] a, a[data-slot="button"])';
 
+const HEADING_SELECTOR = ':is(h1, h2, h3, h4, h5, h6, [role="heading"])';
+const CODE_SELECTOR = ':is(pre, code, kbd, samp)';
+const BODY_SELECTOR = ':is(p, td, th, li, dt, dd, blockquote, figcaption)';
+const NAV_SELECTOR = ':is(nav, [role="navigation"])';
+
+// 不给混排父节点换字体，否则排除的子节点仍会继承新字体。
+function textScope(base: string, excluded: string) {
+	const blocked = `:is(${excluded})`;
+	const mixed = `${base}:has(${blocked})`;
+	return `:is(${base}, ${base} *):not(${blocked}, ${blocked} *, ${mixed}, ${mixed} *, svg, svg *)`;
+}
+
+export const FONT_SELECTORS = {
+	heading: textScope(HEADING_SELECTOR, `${NAV_SELECTOR}, ${CONTROL_SELECTOR}, ${CODE_SELECTOR}`),
+	ui: textScope(CONTROL_SELECTOR, `${HEADING_SELECTOR}, ${CODE_SELECTOR}`),
+	body: textScope(BODY_SELECTOR, `${NAV_SELECTOR}, ${HEADING_SELECTOR}, ${CONTROL_SELECTOR}, ${CODE_SELECTOR}`),
+} as const;
+
 export const FONT_RULES = {
-	"--sui-font-sans": `body { font-family: var(--sui-font-sans) !important; }`,
-	"--sui-font-heading": `:is(h1, h2, h3, h4, h5, h6, [role="heading"]) { font-family: var(--sui-font-heading) !important; }`,
-	"--sui-font-ui": `${CONTROL_SELECTOR} { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }`,
+	"--sui-font-sans": `body { font-family: var(--sui-font-page, var(--sui-font-sans)) !important; }\n${FONT_SELECTORS.body} { font-family: var(--sui-font-sans) !important; }`,
+	"--sui-font-heading": `${FONT_SELECTORS.heading} { font-family: var(--sui-font-heading) !important; }`,
+	"--sui-font-ui": `${FONT_SELECTORS.ui} { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }`,
 } as const;
 
 export function fontRules(values: TokenValues) {

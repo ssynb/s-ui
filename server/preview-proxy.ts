@@ -1,6 +1,6 @@
 import { createServer, request } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { DESIGN_TOKENS } from "./design-tokens.ts";
+import { FONT_SELECTORS, DESIGN_TOKENS } from "./design-tokens.ts";
 import { capturePage } from "./page-capture.ts";
 import { inspectPage } from "./page-inspect.ts";
 import { STYLE_LAYER } from "./modules/style-scope.ts";
@@ -13,7 +13,7 @@ import { ANNOTATION_PAGE_MESSAGE, PAGE_CAPTURE_MESSAGE, PREVIEW_OP_MESSAGE } fro
 // 在用户此刻的真实页面上采集圈注现场，以及执行预览操作（临时样式层、字体、识别组件、读设计变量）。
 function bridgeScript(appOrigins: string[]) {
 	const captureConfig = `{ origins: allowed, capture: capturePage, captureMessage: ${JSON.stringify(PAGE_CAPTURE_MESSAGE)}, pageMessage: ${JSON.stringify(ANNOTATION_PAGE_MESSAGE)} }`;
-	const opsConfig = `{ allowed, styleLayer: ${JSON.stringify(STYLE_LAYER)}, type: ${JSON.stringify(PREVIEW_OP_MESSAGE)}, tokenNames: ${JSON.stringify(DESIGN_TOKENS.map((t) => t.name))}, inspect: inspectPage }`;
+	const opsConfig = `{ allowed, styleLayer: ${JSON.stringify(STYLE_LAYER)}, type: ${JSON.stringify(PREVIEW_OP_MESSAGE)}, tokenNames: ${JSON.stringify(DESIGN_TOKENS.map((t) => t.name))}, fontSelectors: ${JSON.stringify(FONT_SELECTORS)}, inspect: inspectPage }`;
 	return `<script>(() => {
 const allowed = ${JSON.stringify(appOrigins)};
 const capturePage = (${capturePage.toString()});
@@ -35,12 +35,13 @@ export type PreviewProxy = { url: string; close: () => Promise<void> };
 
 /** 在随机本地端口上反向代理 dev server（含 HMR 的 WebSocket），并向 HTML 注入状态桥接脚本。 */
 export async function startPreviewProxy(target: string, appOrigins: string[]): Promise<PreviewProxy> {
-	const { hostname, port, host } = new URL(target);
+	const { hostname, port, host, origin: targetOrigin } = new URL(target);
 	const script = bridgeScript(appOrigins);
 	const sockets = new Set<Socket>();
 
 	const server = createServer((req, res) => {
 		const headers = { ...req.headers, host, "accept-encoding": "identity" };
+		if (headers.origin === proxyOrigin()) headers.origin = targetOrigin;
 		const upstream = request({ hostname, port, path: req.url, method: req.method, headers }, (up) => {
 			if (!up.headers["content-type"]?.includes("text/html")) {
 				res.writeHead(up.statusCode!, up.headers);
@@ -62,12 +63,15 @@ export async function startPreviewProxy(target: string, appOrigins: string[]): P
 		req.pipe(upstream);
 	});
 
+	const proxyOrigin = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	server.on("upgrade", (req, socket: Socket, head) => {
 		const upstream = connect(Number(port), hostname, () => {
 			const lines = [`${req.method} ${req.url} HTTP/1.1`];
 			for (let i = 0; i < req.rawHeaders.length; i += 2) {
 				const name = req.rawHeaders[i]!;
-				lines.push(`${name}: ${name.toLowerCase() === "host" ? host : req.rawHeaders[i + 1]}`);
+				const value = req.rawHeaders[i + 1]!;
+				const upstreamValue = name.toLowerCase() === "host" ? host : name.toLowerCase() === "origin" && value === proxyOrigin() ? targetOrigin : value;
+				lines.push(`${name}: ${upstreamValue}`);
 			}
 			upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
 			upstream.write(head);

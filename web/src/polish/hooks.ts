@@ -8,56 +8,71 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * 预览重新就绪（或面板重新挂载）时已注入的记录作废，全部重新注入。
  */
 export function usePreviewSync(preview: PreviewControl, layers: Map<string, string>, fonts: string[]) {
-	const [error, setError] = useState<string>();
-	/** 每完成一次同步加一：之后读到的页面已带上当前的临时样式。 */
+	const connection = useRef({ preview, generation: 0 });
+	if (connection.current.preview !== preview) connection.current = { preview, generation: connection.current.generation + 1 };
+	const key = JSON.stringify([connection.current.generation, preview.ready, preview.pageHref, [...layers], fonts]);
+	const [result, setResult] = useState<{ key: string; error?: string; inspection?: PageInspection }>();
 	const [synced, setSynced] = useState(0);
 	const applied = useRef(new Map<string, string>());
 	const loadedFonts = useRef(new Set<string>());
+	const previousPreview = useRef(preview);
 	const queue = useRef(Promise.resolve());
-	const latest = useRef({ preview, layers, fonts });
-	latest.current = { preview, layers, fonts };
-	const key = JSON.stringify([[...layers], fonts]);
+	const latest = useRef({ preview, layers, fonts, key });
+	latest.current = { preview, layers, fonts, key };
 
 	useEffect(() => {
+		let active = true;
+		if (previousPreview.current !== preview) {
+			previousPreview.current = preview;
+			applied.current.clear(); loadedFonts.current.clear();
+		}
+		const current = () => active && latest.current.key === key;
 		if (!preview.ready) {
-			applied.current = new Map();
-			loadedFonts.current = new Set();
+			applied.current.clear();
+			loadedFonts.current.clear();
 			return;
 		}
 		queue.current = queue.current.then(async () => {
-			const { preview: control, layers: want, fonts: wantFonts } = latest.current;
+			if (!current()) return;
 			try {
-				const newFonts = wantFonts.filter((url) => !loadedFonts.current.has(url));
+				const newFonts = fonts.filter((url) => !loadedFonts.current.has(url));
 				if (newFonts.length) {
-					await control.loadFonts(newFonts);
+					await preview.loadFonts(newFonts);
+					if (!current()) return;
 					for (const url of newFonts) loadedFonts.current.add(url);
 				}
-				for (const [id, css] of want) {
+				for (const [id, css] of layers) {
+					if (!current()) return;
 					if (applied.current.get(id) === css) continue;
-					await control.applyLayer(id, css);
+					await preview.applyLayer(id, css, preview.pageHref);
 					applied.current.set(id, css);
 				}
 				for (const id of [...applied.current.keys()]) {
-					if (want.has(id)) continue;
-					await control.clearLayer(id);
+					if (!current()) return;
+					if (layers.has(id)) continue;
+					await preview.clearLayer(id);
 					applied.current.delete(id);
 				}
-				setError(undefined);
+				if (!current()) return;
+				const inspection = await preview.inspect();
+				if (!current()) return;
+				setResult({ key, inspection });
 				setSynced((n) => n + 1);
 			} catch (e) {
-				setError(errorText(e));
+				if (current()) setResult({ key, error: errorText(e) });
 			}
 		});
-	}, [preview.ready, key]);
+		return () => { active = false; };
+	}, [key]);
 
-	/** 清掉预览里的全部临时样式与字体（全部还原）。 */
 	const clearAll = useCallback(async () => {
+		await queue.current;
 		await latest.current.preview.clearAll();
-		applied.current = new Map();
-		loadedFonts.current = new Set();
+		applied.current.clear();
+		loadedFonts.current.clear();
 	}, []);
 
-	return { error, clearAll, synced };
+	return { error: result?.key === key ? result.error : undefined, pending: result?.key !== key, inspection: result?.key === key ? result.inspection : undefined, clearAll, synced };
 }
 
 type StatusState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; status: PolishStatus };

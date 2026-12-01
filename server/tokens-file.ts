@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DESIGN_TOKENS, fontRules, type TokenName, TOKENS_FILE, type TokenValues } from "./design-tokens.ts";
+import { CONTROL_SELECTOR, DESIGN_TOKENS, fontRules, type TokenName, TOKENS_FILE, type TokenValues } from "./design-tokens.ts";
 import type { PolishStatus } from "./modules/polish.ts";
 
 const TOKEN_NAMES = new Set<string>(DESIGN_TOKENS.map((t) => t.name));
@@ -51,7 +51,7 @@ export async function readTokensStatus(dir: string): Promise<PolishStatus> {
 	const path = join(dir, TOKENS_FILE);
 	const text = existsSync(path) ? await readFile(path, "utf8") : "";
 	const { values, fontImports } = parse(text);
-	const missing = DESIGN_TOKENS.map((t) => t.name).filter((name) => name !== "--sui-font-ui" && !(name in values)) as TokenName[];
+	const missing = DESIGN_TOKENS.map((t) => t.name).filter((name) => name !== "--sui-font-ui" && name !== "--sui-font-page" && !(name in values)) as TokenName[];
 	return { organized: Boolean(text) && missing.length === 0, file: TOKENS_FILE, values, missing, fontImports };
 }
 
@@ -79,13 +79,20 @@ export async function saveTokens(dir: string, values: TokenValues, fontImports?:
 	const path = join(dir, TOKENS_FILE);
 	let text = await readFile(path, "utf8");
 	for (const [name, value] of Object.entries(values)) {
-		if (name === "--sui-font-ui" && !declaration(name).test(text)) text += `\n:root { --sui-font-ui: ${value!.trim()}; }\n`;
+		if ((name === "--sui-font-ui" || name === "--sui-font-page") && !declaration(name).test(text)) text += `\n:root { ${name}: ${value!.trim()}; }\n`;
 		text = text.replace(declaration(name), (_m, head: string, _old: string, tail: string) => `${head}${value!.trim()}${tail}`);
 	}
-	if (values["--sui-font-ui"]) {
-		// Only migrate the exact generated legacy rule; authored project rules stay intact.
-		const legacy = ':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]) { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }';
-		text = text.replace(new RegExp(`${escapeRegExp(legacy)}\\n?`, "g"), "");
+	const legacyRules = {
+		"--sui-font-sans": ['body { font-family: var(--sui-font-sans) !important; }'],
+		"--sui-font-heading": [':is(h1, h2, h3, h4, h5, h6, [role="heading"]) { font-family: var(--sui-font-heading) !important; }'],
+		"--sui-font-ui": [
+			':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]) { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }',
+			`${CONTROL_SELECTOR} { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }`,
+		],
+	};
+	for (const [name, rules] of Object.entries(legacyRules)) {
+		if (!values[name as TokenName]) continue;
+		for (const rule of rules) text = text.replace(new RegExp(`${escapeRegExp(rule)}\\n?`, "g"), "");
 	}
 	for (const rule of fontRules(values)) if (!text.includes(rule)) text += `\n${rule}\n`;
 	if (fontImports) text = replaceImports(text, fontImports);
