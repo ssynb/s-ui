@@ -127,3 +127,11 @@ test("page-scoped trial styles survive reloads, but are removed when preview nav
 	await frame.evaluate(() => history.replaceState({}, "", "/"));
 	assert.equal(await buttonBackground(frame), "rgb(17, 17, 17)");
 });
+
+test("failed font stylesheets reject on every attempt instead of becoming loaded", async t => {
+ const { page, op } = await openWorkbench();
+ t.after(() => page.close());
+ const url = 'https://font-failure.test/font.css';
+ await page.route(url, route => route.abort());
+ for (let attempt = 0; attempt < 2; attempt++) await assert.rejects(op({ name: 'loadFonts', urls: [url] }), /font/i);
+});

@@ -10,6 +10,7 @@ const en = {
 	fontRoles: { heading: "Headings", body: "Body", ui: "Controls" },
 	followBody: "Follow body font",
 	noFontSample: "No text found on this page yet",
+	controlScope: "Dashed outlines mark buttons, navigation links and forms in the preview; headings and body links stay unchanged",
 	components: "Components",
 	motion: "Motion",
 
@@ -72,6 +73,7 @@ const zh: typeof en = {
 	fontRoles: { heading: "标题", body: "正文", ui: "界面控件" },
 	followBody: "沿用正文",
 	noFontSample: "还没有读到当前页面的文字",
+	controlScope: "预览中虚线标出按钮、导航链接和表单；不影响标题与正文链接",
 	components: "组件",
 	motion: "动效",
 

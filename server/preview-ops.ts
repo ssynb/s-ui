@@ -76,23 +76,44 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 	};
 	const renderFonts = () => {
 		const existing = new Map([...document.querySelectorAll<HTMLLinkElement>(`link[${FONT}]`)].map((el) => [el.getAttribute("href")!, el]));
-		const added: HTMLLinkElement[] = [];
+		const links: HTMLLinkElement[] = [];
 		for (const href of saved.fonts) {
-			if (existing.delete(href)) continue;
-			const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href });
+			const previous = existing.get(href);
+			if (previous) { existing.delete(href); links.push(previous); continue; }
+			const link = Object.assign(document.createElement("link"), { rel: "stylesheet", crossOrigin: "anonymous", href });
 			link.setAttribute(FONT, "");
 			document.head.append(link);
-			added.push(link);
+			links.push(link);
 		}
 		for (const el of existing.values()) el.remove();
-		return added;
+		return links;
 	};
 	const loaded = (link: HTMLLinkElement) =>
-		new Promise<void>((resolve) => {
-			link.addEventListener("load", () => resolve(), { once: true });
-			link.addEventListener("error", () => resolve(), { once: true });
-			setTimeout(resolve, FONT_TIMEOUT_MS);
+		new Promise<void>((resolve, reject) => {
+			if (link.sheet) { resolve(); return; }
+			const finish = (error?: Error) => {
+				clearTimeout(timer);
+				link.removeEventListener("load", success);
+				link.removeEventListener("error", failure);
+				if (error) { link.remove(); reject(error); }
+				else resolve();
+			};
+			const success = () => finish();
+			const failure = () => finish(new Error(`Font stylesheet failed: ${link.href}`));
+			const timer = setTimeout(failure, FONT_TIMEOUT_MS);
+			link.addEventListener("load", success, { once: true });
+			link.addEventListener("error", failure, { once: true });
 		});
+
+	const fontRequests = (rules: CSSRuleList): string[] => [...rules].flatMap((rule): string[] => {
+		if (rule instanceof CSSFontFaceRule) {
+			const { style } = rule;
+			return [`${style.fontStyle || "normal"} ${(style.fontWeight || "normal").split(" ")[0]} 16px ${style.fontFamily}`];
+		}
+		if (rule instanceof CSSImportRule) return rule.styleSheet ? fontRequests(rule.styleSheet.cssRules) : [];
+		if (rule instanceof CSSGroupingRule) return fontRequests(rule.cssRules);
+		return [];
+	});
 
 	const run = async (op: { name: string; [key: string]: unknown }): Promise<unknown> => {
 		switch (op.name) {
@@ -118,7 +139,16 @@ export function installPreviewOps({ allowed, type, tokenNames, inspect, styleLay
 			case "loadFonts": {
 				saved.fonts = [...new Set([...saved.fonts, ...(op.urls as string[])])];
 				persist();
-				await Promise.all(renderFonts().map(loaded));
+				const links = renderFonts().filter((link) => (op.urls as string[]).includes(link.href));
+				try {
+					await Promise.all(links.map(loaded));
+					const faces = new Set(links.flatMap((link) => fontRequests(link.sheet!.cssRules)));
+					const text = [...new Set(document.body.innerText)].join("");
+					await Promise.all([...faces].map((face) => document.fonts.load(face, text)));
+				} catch (error) {
+					for (const link of links) link.remove();
+					throw error;
+				}
 				return undefined;
 			}
 			case "inspect":

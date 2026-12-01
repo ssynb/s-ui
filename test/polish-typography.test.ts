@@ -61,3 +61,17 @@ test('font selection preserves existing relative imports and only rejects new un
  await assert.rejects(saveTokens(dir, {}, ['./new-unsafe.css']));
  assert.equal(await readFile(join(dir, TOKENS_FILE), 'utf8'), saved);
 });
+
+test('saving controls migrates the old generated rule without accumulating duplicate scopes', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'control-migration-'));
+ t.after(() => rm(dir, { recursive: true, force: true }));
+ await mkdir(join(dir, 'src'));
+ const old = ':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]) { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }';
+ await writeFile(join(dir, TOKENS_FILE), ':root {\n' + DESIGN_TOKENS.map(x => `${x.name}: initial;`).join('\n') + '\n}\n' + old + '\n' + old);
+ await saveTokens(dir, { '--sui-font-ui': 'serif' });
+ const saved = await readFile(join(dir, TOKENS_FILE), 'utf8');
+ assert.equal(saved.includes(old), false, 'obsolete generated scope removed');
+ assert.equal(saved.match(/font-family: var\(--sui-font-ui/g)?.length, 1, 'one authoritative control rule');
+ await saveTokens(dir, { '--sui-font-ui': 'serif' });
+ assert.equal(await readFile(join(dir, TOKENS_FILE), 'utf8'), saved, 'repeated save is idempotent');
+});
