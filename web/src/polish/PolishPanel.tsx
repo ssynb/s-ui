@@ -201,7 +201,9 @@ function SaveBar({ panel, draft, setDraft, polish, clearPreview }: SaveBarProps)
 		setState({ state: "saving" });
 		try {
 			const sent = draft;
-			const payload = savePayload(tokenDraft(sent), status);
+			const fontDraft = tokenDraft(sent);
+			if (fontDraft.fontImports?.length) await preview.loadFonts(fontDraft.fontImports);
+			const payload = savePayload(fontDraft, status);
 			if (Object.keys(payload.values).length || payload.fontImports) polish.setStatus({ state: "ready", status: await callModule<PolishApi, "saveTokens">("polish", "saveTokens", payload) });
 			setDraft((d) => afterSave(d, sent));
 			setState({ state: "saved" });

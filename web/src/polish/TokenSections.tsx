@@ -49,6 +49,7 @@ export function FontSection({ locale, draft, setDraft, saved, disabled, note, in
 					</button>
 				))}
 			</div>
+			{role === "ui" && <p className="text-xs text-muted">{s.controlScope}</p>}
 			{note && <p className="text-xs text-muted">{note}</p>}
 			<fieldset disabled={disabled} className="space-y-3 disabled:opacity-50">
 				<div className="flex items-center gap-2">

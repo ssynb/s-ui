@@ -33,10 +33,12 @@ export type TokenName = (typeof DESIGN_TOKENS)[number]["name"];
 export type TokenValues = Partial<Record<TokenName, string>>;
 
 /** 用户明确换字体时才启用同一套预览和保存规则；旧项目可能定义了变量但没用到。 */
+export const CONTROL_SELECTOR = ':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], nav a, [role="navigation"] a, a[data-slot="button"])';
+
 export const FONT_RULES = {
 	"--sui-font-sans": `body { font-family: var(--sui-font-sans) !important; }`,
 	"--sui-font-heading": `:is(h1, h2, h3, h4, h5, h6, [role="heading"]) { font-family: var(--sui-font-heading) !important; }`,
-	"--sui-font-ui": `:is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]) { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }`,
+	"--sui-font-ui": `${CONTROL_SELECTOR} { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }`,
 } as const;
 
 export function fontRules(values: TokenValues) {

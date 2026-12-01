@@ -82,6 +82,11 @@ export async function saveTokens(dir: string, values: TokenValues, fontImports?:
 		if (name === "--sui-font-ui" && !declaration(name).test(text)) text += `\n:root { --sui-font-ui: ${value!.trim()}; }\n`;
 		text = text.replace(declaration(name), (_m, head: string, _old: string, tail: string) => `${head}${value!.trim()}${tail}`);
 	}
+	if (values["--sui-font-ui"]) {
+		// Only migrate the exact generated legacy rule; authored project rules stay intact.
+		const legacy = ':is(button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"]) { font-family: var(--sui-font-ui, var(--sui-font-sans)) !important; }';
+		text = text.replace(new RegExp(`${escapeRegExp(legacy)}\\n?`, "g"), "");
+	}
 	for (const rule of fontRules(values)) if (!text.includes(rule)) text += `\n${rule}\n`;
 	if (fontImports) text = replaceImports(text, fontImports);
 	await writeFile(path, text);
